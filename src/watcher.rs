@@ -101,16 +101,22 @@ fn cleanup_expired(folder: &Path) {
     }
 }
 
-pub fn latest_in_folder(folder: &Path) -> Vec<PathBuf> {
-    let Some(snapshot) = scan(folder) else {
-        return Vec::new();
-    };
-    snapshot
-        .into_iter()
-        .filter(|(_, s)| s.size > 0)
-        .max_by_key(|(_, s)| s.modified)
-        .map(|(path, _)| vec![path])
-        .unwrap_or_default()
+pub fn latest_in_folders(folders: &[&Path]) -> Vec<PathBuf> {
+    let mut best: Option<(PathBuf, SystemTime)> = None;
+    for folder in folders {
+        let Some(snapshot) = scan(folder) else {
+            continue;
+        };
+        for (path, s) in snapshot {
+            if s.size == 0 {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(_, m)| s.modified > *m) {
+                best = Some((path, s.modified));
+            }
+        }
+    }
+    best.map(|(p, _)| vec![p]).unwrap_or_default()
 }
 
 impl Watcher {

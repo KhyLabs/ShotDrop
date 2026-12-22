@@ -9,6 +9,24 @@ pub struct Bitmap {
 }
 
 impl Bitmap {
+    pub fn content_hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325
+            ^ ((self.width as u64) << 32)
+            ^ (self.height as u64);
+        let len = self.pixels.len();
+        let step = ((len / 1024).max(1) + 3) & !3;
+        let mut i = 0;
+        while i + 2 < len {
+            let v = (self.pixels[i] as u64)
+                | ((self.pixels[i + 1] as u64) << 8)
+                | ((self.pixels[i + 2] as u64) << 16);
+            h ^= v;
+            h = h.wrapping_mul(0x100000001b3);
+            i += step;
+        }
+        h
+    }
+
     pub fn load(path: &Path) -> Option<Self> {
         Self::load_image_crate(path).or_else(|| Self::load_winrt(path))
     }

@@ -69,6 +69,7 @@ struct App {
     cfg: config::Config,
     clip_cache_dir: PathBuf,
     last_folder_batch: Option<Instant>,
+    last_clip_popup: Option<(Instant, u64, PathBuf)>,
     auto_hide_elapsed_ms: u32,
     tray: Option<tray::Tray>,
     watcher_stop: Arc<AtomicBool>,
@@ -526,12 +527,12 @@ impl App {
     }
 
     unsafe fn show_latest_preview(&mut self) {
-        let latest = watcher::latest_in_folder(&self.cfg.folder);
+        let latest = watcher::latest_in_folders(&[&self.cfg.folder, &self.clip_cache_dir]);
         if latest.is_empty() {
             if let Some(tray) = &self.tray {
                 tray.notify(
-                    "监控目录暂无图片",
-                    &format!("当前目录：{}", self.cfg.folder.display()),
+                    "暂无最近截图",
+                    &format!("先截一张图试试，当前目录：{}", self.cfg.folder.display()),
                 );
             }
             return;
@@ -917,7 +918,13 @@ unsafe extern "system" fn window_proc(
                 if let Some(cache_dir) = should_capture {
                     if !clipboard::is_own_sequence() && !guard::is_gaming_or_fullscreen() {
                         if let Some(path) = clipboard::save_clipboard_image_png(&cache_dir) {
-                            with_app(|app| app.show_collapsed(vec![path]));
+                            with_app(|app| {
+                                app.show_collapsed(vec![path.clone()]);
+                                if let Some(bmp) = app.cards[0].current_bitmap() {
+                                    app.last_clip_popup =
+                                        Some((Instant::now(), bmp.content_hash(), path));
+                                }
+                            });
                         }
                     }
                 }
@@ -1012,7 +1019,41 @@ unsafe extern "system" fn window_proc(
                 }
                 return 0;
             }
+            // Deduplicate Win+Shift+S auto-save against the clipboard popup shown ~1.6s earlier.
+            if latest_batch.len() == 1 {
+                let saved_path = latest_batch[0].clone();
+                let maybe_dup = with_app(|app| {
+                    app.last_clip_popup
+                        .as_ref()
+                        .filter(|(t, _, _)| t.elapsed() < Duration::from_secs(6))
+                        .map(|(_, h, p)| (*h, p.clone()))
+                })
+                .flatten();
+                if let Some((clip_hash, clip_path)) = maybe_dup {
+                    if let Some(bmp) = bitmap::Bitmap::load(&saved_path) {
+                        let bmp_rc = Rc::new(bmp);
+                        if bmp_rc.content_hash() == clip_hash {
+                            with_app(|app| {
+                                app.last_clip_popup = None;
+                                app.bitmap_cache.insert(saved_path.clone(), bmp_rc.clone());
+                                if !app.expanded
+                                    && app.cards[0].visible
+                                    && app.cards[0].files.len() == 1
+                                    && app.cards[0].files[0] == clip_path
+                                {
+                                    app.cards[0].files = vec![saved_path.clone()];
+                                }
+                            });
+                            return 0;
+                        }
+                        with_app(|app| {
+                            app.bitmap_cache.insert(saved_path.clone(), bmp_rc);
+                        });
+                    }
+                }
+            }
             with_app(|app| {
+                app.last_clip_popup = None;
                 app.show_collapsed(latest_batch);
                 if let (Some(first), Some(bmp)) = (
                     app.cards[0].files.first(),
@@ -1195,6 +1236,7 @@ unsafe fn run_app() -> Result<(), &'static str> {
             cfg,
             clip_cache_dir,
             last_folder_batch: None,
+            last_clip_popup: None,
             auto_hide_elapsed_ms: 0,
             tray: Some(tray_icon),
             watcher_stop: watcher_stop.clone(),
