@@ -273,14 +273,17 @@ impl App {
 
         let card = &mut self.cards[0];
         let area = work_area();
-        let (w, h) = card.compute_size(270, 340);
+        let (w, h) = card.compute_size(380, 340);
         let dpi = GetDpiForSystem().max(96);
-        let margin = (16.0 * dpi as f64 / 96.0).round() as i32;
+        let scale = dpi as f64 / 96.0;
+        let margin = (18.0 * scale).round() as i32;
+        let slide_offset = (84.0 * scale).round() as i32;
         let tx = area.right - w - margin;
         let ty = area.bottom - h - margin;
-        let from_x = area.right + margin;
-        card.show_animated(tx, ty, from_x, ty);
+        let from_x = tx + slide_offset;
+        // Install outside-click hook BEFORE starting animation clock so frame 0 never stalls
         sync_outside_hook(true);
+        card.show_animated(tx, ty, from_x, ty);
         self.reset_auto_hide_timer();
     }
 
@@ -304,8 +307,8 @@ impl App {
         let avail_h = (area.height() - margin * 2 - gap * (count as i32 - 1)).max(px(160));
         let per_max_h_logical = ((avail_h / count as i32) as f64 / scale)
             .round()
-            .clamp(110.0, 220.0) as i32;
-        let per_max_w_logical = 240;
+            .clamp(120.0, 240.0) as i32;
+        let per_max_w_logical = 320;
 
         self.ensure_cards(count);
         let actual = count.min(self.cards.len());
@@ -368,7 +371,7 @@ impl App {
             .first()
             .and_then(|p| self.bitmap_cache.get(p).cloned());
         self.cards[0].load_files_with_bitmap(remaining, cached);
-        let (w, h) = self.cards[0].compute_size(270, 340);
+        let (w, h) = self.cards[0].compute_size(380, 340);
         let tx = area.right - w - margin;
         let ty = area.bottom - h - margin;
 
@@ -430,12 +433,13 @@ impl App {
 
     unsafe fn hide_all(&mut self) {
         self.expanded = false;
+        self.stop_auto_hide_timer();
+        // Unhook mouse listener & clear cache BEFORE starting slide-out clock so frame 0 never stutters
+        sync_outside_hook(false);
+        self.bitmap_cache.clear();
         for card in &mut self.cards {
             card.hide();
         }
-        self.bitmap_cache.clear();
-        sync_outside_hook(false);
-        self.stop_auto_hide_timer();
     }
 
     unsafe fn reset_auto_hide_timer(&mut self) {
@@ -1052,15 +1056,22 @@ unsafe extern "system" fn window_proc(
                     }
                 }
             }
+            // Copy newest folder screenshot to clipboard BEFORE starting slide-in animation
+            // so DIB encoding / clipboard lock never stalls animation frames.
+            if let Some(first) = latest_batch.first() {
+                let bmp_rc = with_app(|app| app.bitmap_cache.get(first).cloned())
+                    .flatten()
+                    .or_else(|| bitmap::Bitmap::load(first).map(Rc::new));
+                if let Some(bmp) = bmp_rc {
+                    clipboard::copy_image(hwnd, first, &bmp);
+                    with_app(|app| {
+                        app.bitmap_cache.insert(first.clone(), bmp);
+                    });
+                }
+            }
             with_app(|app| {
                 app.last_clip_popup = None;
                 app.show_collapsed(latest_batch);
-                if let (Some(first), Some(bmp)) = (
-                    app.cards[0].files.first(),
-                    app.cards[0].current_bitmap(),
-                ) {
-                    clipboard::copy_image(hwnd, first, &bmp);
-                }
             });
             return 0;
         }

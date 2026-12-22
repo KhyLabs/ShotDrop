@@ -1,4 +1,4 @@
-# ShotDrop v1.1.1
+# ShotDrop v1.1.2
 
 **把 macOS 的丝滑截图浮窗带到 Windows。**
 
@@ -23,7 +23,7 @@ ShotDrop 是一款用纯 Rust + 原生 Win32 编写的极简截图辅助工具�
 
 ## 快速使用
 
-1. 下载并解压 `ShotDrop-v1.1.1-win-x64.zip`，双击运行 `ShotDrop.exe`。
+1. 在 [Releases](https://github.com/KhyLabs/ShotDrop/releases/latest) 直接下载单文件 **`ShotDrop.exe`**（无需安装、无需解压，放桌面或任意文件夹双击即可运行；配置文件静默保存在 `%APPDATA%\ShotDrop\config.ini`，不会在桌面生成多余文件）。
    > **首次运行提示**：由于免费开源小工具未购买商业代码签名证书，Windows 可能会弹出蓝色提示「Windows 已保护你的电脑」——点击 **「更多信息」→「仍要运行」** 即可（代码 100% 开源透明，亦可自行 `cargo build --release` 构建）。
 2. 首次启动会在右下角弹出迷你欢迎卡片，提示已就绪。现在直接按 `Win + Shift + S`（或用微信/QQ 截张图）就能看到效果。
 3. **日常操作**：

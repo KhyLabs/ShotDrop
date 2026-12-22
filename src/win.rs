@@ -232,6 +232,8 @@ pub const SWP_SHOWWINDOW: u32 = 0x0040;
 pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOZORDER: u32 = 0x0004;
 pub const SWP_NOREDRAW: u32 = 0x0008;
+pub const SWP_NOCOPYBITS: u32 = 0x0100;
+pub const SWP_NOSENDCHANGING: u32 = 0x0400;
 
 pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
 
@@ -322,8 +324,17 @@ pub unsafe fn work_area() -> Rect {
 }
 
 pub unsafe fn rounded(hwnd: Hwnd) {
+    let disable_transitions = 1u32;
     let corner = 2u32;
     let border = rgb(58, 58, 58);
+
+    // Disable DWM's default show/hide transition so it never fights our custom slide animation
+    DwmSetWindowAttribute(
+        hwnd,
+        3,
+        &disable_transitions as *const _ as *const c_void,
+        4,
+    );
 
     DwmSetWindowAttribute(
         hwnd,

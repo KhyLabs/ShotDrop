@@ -10,15 +10,11 @@ use std::time::Instant;
 const FLASH_HIDE: usize = 2;
 const RETRY: usize = 3;
 
-const ANIM_IN_MS: f64 = 320.0;
-const ANIM_OUT_MS: f64 = 240.0;
+const ANIM_IN_MS: f64 = 240.0;
+const ANIM_OUT_MS: f64 = 190.0;
 
 fn ease_out_cubic(t: f64) -> f64 {
     1.0 - (1.0 - t).powi(3)
-}
-
-fn ease_out_quint(t: f64) -> f64 {
-    1.0 - (1.0 - t).powi(5)
 }
 
 const BG: u32 = rgb(24, 24, 24);
@@ -128,8 +124,8 @@ impl Card {
 
         let max_w = px(max_w_logical);
         let max_h = px(max_h_logical);
-        let min_w = px(110);
-        let min_h = px(90);
+        let min_w = px(180);
+        let min_h = px(120);
 
         let (width, height) = if let Some(bmp) = &self.bitmap {
             let bw = bmp.width.max(1) as f64;
@@ -201,13 +197,11 @@ impl Card {
         self.from_y = from_y;
         self.cur_x = from_x;
         self.cur_y = from_y;
-        self.slide_px = self.card_w + (28.0 * self.scale).round() as i32;
+        self.slide_px = (84.0 * self.scale).round() as i32;
         self.from_alpha = start_alpha;
         self.to_alpha = 255;
         self.alpha = start_alpha;
 
-        self.anim = AnimKind::MoveIn;
-        self.anim_start = Instant::now();
         SetLayeredWindowAttributes(self.hwnd, 0, start_alpha, LWA_ALPHA);
         SetWindowPos(
             self.hwnd,
@@ -216,11 +210,15 @@ impl Card {
             self.from_y,
             self.card_w,
             self.card_h,
-            SWP_NOACTIVATE,
+            SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOSENDCHANGING,
         );
         ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         repaint(self.hwnd);
         UpdateWindow(self.hwnd);
+
+        // Start animation clock strictly AFTER initial paint so frame 0 never jumps
+        self.anim = AnimKind::MoveIn;
+        self.anim_start = Instant::now();
         crate::request_anim_pacer();
     }
 
@@ -280,13 +278,13 @@ impl Card {
         match self.anim {
             AnimKind::MoveIn => {
                 let t = (elapsed / ANIM_IN_MS).clamp(0.0, 1.0);
-                let ease = ease_out_quint(t);
+                let ease = ease_out_cubic(t);
                 let x = self.from_x + ((self.target_x - self.from_x) as f64 * ease).round() as i32;
                 let y = self.from_y + ((self.target_y - self.from_y) as f64 * ease).round() as i32;
                 let alpha = if self.from_alpha == self.to_alpha {
                     self.to_alpha
                 } else {
-                    let at = (t / 0.6).clamp(0.0, 1.0);
+                    let at = (t / 0.7).clamp(0.0, 1.0);
                     let ae = ease_out_cubic(at);
                     (self.from_alpha as f64
                         + (self.to_alpha as f64 - self.from_alpha as f64) * ae)
@@ -303,7 +301,12 @@ impl Card {
                     y,
                     0,
                     0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+                    SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_NOREDRAW
+                        | SWP_NOCOPYBITS
+                        | SWP_NOSENDCHANGING,
                 );
                 if t >= 1.0 {
                     self.cur_x = self.target_x;
@@ -331,7 +334,12 @@ impl Card {
                     y,
                     0,
                     0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+                    SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_NOREDRAW
+                        | SWP_NOCOPYBITS
+                        | SWP_NOSENDCHANGING,
                 );
                 if t >= 1.0 {
                     self.cur_x = self.target_x;

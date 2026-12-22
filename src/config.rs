@@ -29,16 +29,13 @@ pub fn exe_path() -> Option<PathBuf> {
 }
 
 fn config_path() -> PathBuf {
+    // Opt-in portable mode: if shotdrop.ini already exists next to the exe, use it.
+    // Otherwise store config quietly in %APPDATA%\ShotDrop\config.ini so running a standalone
+    // ShotDrop.exe directly from Desktop or Downloads never litters extra files.
     if let Some(exe) = exe_path() {
         if let Some(dir) = exe.parent() {
             let portable = dir.join("shotdrop.ini");
             if portable.exists() {
-                return portable;
-            }
-            // Prefer portable config next to exe if directory is writable
-            let probe = dir.join(".shotdrop_write_test");
-            if fs::write(&probe, b"").is_ok() {
-                let _ = fs::remove_file(&probe);
                 return portable;
             }
         }
