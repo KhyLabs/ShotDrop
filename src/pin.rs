@@ -1,12 +1,12 @@
 use crate::bitmap::Bitmap;
 use crate::win::*;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 const CLASS: &str = "ShotDrop.Pin";
 
 struct Pin {
-    bitmap: Rc<Bitmap>,
+    bitmap: Arc<Bitmap>,
     base_w: i32,
     base_h: i32,
     zoom: f64,
@@ -17,7 +17,7 @@ pub unsafe fn register() -> bool {
     register_class(CLASS, window_proc)
 }
 
-pub fn open(bitmap: Rc<Bitmap>) {
+pub fn open(bitmap: Arc<Bitmap>) {
     unsafe {
         let area = work_area();
 

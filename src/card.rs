@@ -3,8 +3,8 @@ use crate::win::*;
 use crate::{clipboard, drag, ocr, pin};
 
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::Instant;
 
 const FLASH_HIDE: usize = 2;
@@ -32,7 +32,7 @@ enum AnimKind {
 pub struct Card {
     pub hwnd: Hwnd,
     pub files: Vec<PathBuf>,
-    bitmap: Option<Rc<Bitmap>>,
+    bitmap: Option<Arc<Bitmap>>,
     scale: f64,
     pressed: bool,
     drag_start: Option<Point>,
@@ -64,10 +64,10 @@ pub struct Card {
 pub enum Action {
     Nothing,
     Click,
-    Drag(Vec<PathBuf>, u64, Option<Rc<Bitmap>>, i32, i32, Point),
+    Drag(Vec<PathBuf>, u64, Option<Arc<Bitmap>>, i32, i32, Point),
     ContextMenu,
-    Pin(Rc<Bitmap>),
-    Copy(PathBuf, Rc<Bitmap>),
+    Pin(Arc<Bitmap>),
+    Copy(PathBuf, Arc<Bitmap>),
 }
 
 impl Card {
@@ -143,14 +143,14 @@ impl Card {
         (width, height)
     }
 
-    pub fn current_bitmap(&self) -> Option<Rc<Bitmap>> {
+    pub fn current_bitmap(&self) -> Option<Arc<Bitmap>> {
         self.bitmap.clone()
     }
 
     pub unsafe fn load_files_with_bitmap(
         &mut self,
         mut files: Vec<PathBuf>,
-        cached: Option<Rc<Bitmap>>,
+        cached: Option<Arc<Bitmap>>,
     ) -> bool {
         files.retain(|p| p.is_file());
         if files.is_empty() {
@@ -169,7 +169,7 @@ impl Card {
             self.files
                 .first()
                 .and_then(|path| Bitmap::load(path))
-                .map(Rc::new)
+                .map(Arc::new)
         });
 
         if self.bitmap.is_none() {
@@ -291,23 +291,26 @@ impl Card {
                         .round()
                         .clamp(0.0, 255.0) as u8
                 };
+                let moved = x != self.cur_x || y != self.cur_y;
                 self.cur_x = x;
                 self.cur_y = y;
                 self.apply_alpha(alpha);
-                SetWindowPos(
-                    self.hwnd,
-                    0,
-                    x,
-                    y,
-                    0,
-                    0,
-                    SWP_NOSIZE
-                        | SWP_NOZORDER
-                        | SWP_NOACTIVATE
-                        | SWP_NOREDRAW
-                        | SWP_NOCOPYBITS
-                        | SWP_NOSENDCHANGING,
-                );
+                if moved {
+                    SetWindowPos(
+                        self.hwnd,
+                        0,
+                        x,
+                        y,
+                        0,
+                        0,
+                        SWP_NOSIZE
+                            | SWP_NOZORDER
+                            | SWP_NOACTIVATE
+                            | SWP_NOREDRAW
+                            | SWP_NOCOPYBITS
+                            | SWP_NOSENDCHANGING,
+                    );
+                }
                 if t >= 1.0 {
                     self.cur_x = self.target_x;
                     self.cur_y = self.target_y;
@@ -324,23 +327,26 @@ impl Card {
                     + (self.from_alpha as f64 - self.to_alpha as f64) * (1.0 - ease))
                     .round()
                     .clamp(0.0, 255.0) as u8;
+                let moved = x != self.cur_x || y != self.cur_y;
                 self.cur_x = x;
                 self.cur_y = y;
                 self.apply_alpha(alpha);
-                SetWindowPos(
-                    self.hwnd,
-                    0,
-                    x,
-                    y,
-                    0,
-                    0,
-                    SWP_NOSIZE
-                        | SWP_NOZORDER
-                        | SWP_NOACTIVATE
-                        | SWP_NOREDRAW
-                        | SWP_NOCOPYBITS
-                        | SWP_NOSENDCHANGING,
-                );
+                if moved {
+                    SetWindowPos(
+                        self.hwnd,
+                        0,
+                        x,
+                        y,
+                        0,
+                        0,
+                        SWP_NOSIZE
+                            | SWP_NOZORDER
+                            | SWP_NOACTIVATE
+                            | SWP_NOREDRAW
+                            | SWP_NOCOPYBITS
+                            | SWP_NOSENDCHANGING,
+                    );
+                }
                 if t >= 1.0 {
                     self.cur_x = self.target_x;
                     self.cur_y = self.target_y;
@@ -441,7 +447,7 @@ impl Card {
                 pos.y,
                 0,
                 0,
-                SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOSENDCHANGING,
             );
             self.move_smooth(self.target_x, self.target_y);
         } else {
@@ -470,7 +476,7 @@ impl Card {
                     .files
                     .first()
                     .and_then(|path| Bitmap::load(path))
-                    .map(Rc::new);
+                    .map(Arc::new);
                 if self.bitmap.is_some() || self.retry_count >= 12 {
                     KillTimer(self.hwnd, RETRY);
                 }
@@ -605,8 +611,13 @@ pub unsafe fn execute(
 
         Action::Drag(paths, generation, bitmap, card_w, card_h, grab_offset) => {
             ReleaseCapture();
+            // Make dimmed resting card click-through during OLE drag so passing over it
+            // never interrupts drop targets underneath or triggers hit-test stalls.
+            let orig_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_ex | (WS_EX_TRANSPARENT as isize));
             let (dropped, release_pos) =
                 drag::start(&paths, bitmap, card_w, card_h, grab_offset);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_ex);
             with_card(&mut |card| card.drag_done(generation, dropped, release_pos)).unwrap_or(false)
         }
 

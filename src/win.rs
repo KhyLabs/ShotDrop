@@ -241,7 +241,9 @@ pub const QUNS_BUSY: u32 = 2;
 pub const QUNS_RUNNING_D3D_FULL_SCREEN: u32 = 3;
 pub const QUNS_PRESENTATION_MODE: u32 = 4;
 
+pub const GWL_EXSTYLE: i32 = -20;
 pub const GWLP_USERDATA: i32 = -21;
+pub const PM_REMOVE: u32 = 0x0001;
 pub const MK_LBUTTON: usize = 1;
 pub const TME_LEAVE: u32 = 2;
 pub const VK_LBUTTON: i32 = 0x01;
@@ -646,6 +648,14 @@ extern "system" {
     ) -> isize;
 
     pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
+
+    pub fn PeekMessageW(
+        msg: *mut Msg,
+        hwnd: Hwnd,
+        min: u32,
+        max: u32,
+        remove: u32,
+    ) -> Bool;
 
     pub fn SystemParametersInfoW(
         action: u32,

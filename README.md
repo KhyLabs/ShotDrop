@@ -1,4 +1,4 @@
-# ShotDrop v1.1.2
+# ShotDrop v1.1.3
 
 **把 macOS 的丝滑截图浮窗带到 Windows。**
 

@@ -4,16 +4,19 @@ use crate::win::*;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
+use std::mem::zeroed;
 use std::path::PathBuf;
 use std::ptr::{null_mut, write};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 const GHOST_CLASS: &str = "ShotDrop.DragGhost";
 
 struct GhostState {
     hwnd: Hwnd,
-    bitmap: Option<Rc<Bitmap>>,
+    bitmap: Option<Arc<Bitmap>>,
     grab_x: i32,
     grab_y: i32,
     last_x: i32,
@@ -75,7 +78,12 @@ unsafe fn update_ghost_pos() {
                     y,
                     0,
                     0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+                    SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_NOREDRAW
+                        | SWP_NOCOPYBITS
+                        | SWP_NOSENDCHANGING,
                 );
             }
         }
@@ -483,7 +491,6 @@ unsafe extern "system" fn continue_drag(
     escape: Bool,
     keys: u32,
 ) -> Hr {
-    update_ghost_pos();
     if escape != 0 {
         DRAGDROP_S_CANCEL
     } else if keys & 1 == 0 {
@@ -494,7 +501,6 @@ unsafe extern "system" fn continue_drag(
 }
 
 unsafe extern "system" fn feedback(_: Ptr, _: u32) -> Hr {
-    update_ghost_pos();
     DRAGDROP_S_USEDEFAULTCURSORS
 }
 
@@ -533,7 +539,7 @@ static ENUM_VTBL: EnumVtbl = EnumVtbl {
 
 pub fn start(
     paths: &[PathBuf],
-    bitmap: Option<Rc<Bitmap>>,
+    bitmap: Option<Arc<Bitmap>>,
     card_w: i32,
     card_h: i32,
     grab_offset: Point,
@@ -556,41 +562,100 @@ pub fn start(
     .cast();
 
     unsafe {
-        // Create click-through rounded ghost thumbnail that follows the cursor
+        // Compute click-through rounded ghost thumbnail dimensions & cursor anchor
         let gw = ((card_w as f64) * 0.85).round().max(64.0) as i32;
         let gh = ((card_h as f64) * 0.85).round().max(64.0) as i32;
-        let gx_off = ((grab_offset.x as f64) * 0.85).round().clamp(12.0, (gw - 12).max(12) as f64) as i32;
-        let gy_off = ((grab_offset.y as f64) * 0.85).round().clamp(12.0, (gh - 12).max(12) as f64) as i32;
+        let gx_off = ((grab_offset.x as f64) * 0.85)
+            .round()
+            .clamp(12.0, (gw - 12).max(12) as f64) as i32;
+        let gy_off = ((grab_offset.y as f64) * 0.85)
+            .round()
+            .clamp(12.0, (gh - 12).max(12) as f64) as i32;
 
         let mut pt = Point::default();
         GetCursorPos(&mut pt);
         let start_x = pt.x - gx_off;
         let start_y = pt.y - gy_off;
 
-        let ghost_hwnd = create_window(
-            GHOST_CLASS,
-            "",
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
-            WS_POPUP,
-            Rect::new(start_x, start_y, gw, gh),
-        );
+        // Run ghost window on its OWN dedicated VSync thread so blocking OLE COM RPCs
+        // (IDropTarget::DragEnter/DragLeave when crossing window borders) NEVER stall cursor tracking!
+        let stop = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
+        let stop_t = stop.clone();
+        let ready_t = ready.clone();
 
-        if ghost_hwnd != 0 {
-            rounded(ghost_hwnd);
-            SetLayeredWindowAttributes(ghost_hwnd, 0, 215, LWA_ALPHA);
-            GHOST.with(|slot| {
-                *slot.borrow_mut() = Some(GhostState {
-                    hwnd: ghost_hwnd,
-                    bitmap,
-                    grab_x: gx_off,
-                    grab_y: gy_off,
-                    last_x: start_x,
-                    last_y: start_y,
+        let ghost_thread = thread::Builder::new()
+            .name("ShotDrop.DragGhost".into())
+            .spawn(move || -> Option<Point> {
+                let ghost_hwnd = create_window(
+                    GHOST_CLASS,
+                    "",
+                    WS_EX_TOPMOST
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_NOACTIVATE
+                        | WS_EX_LAYERED
+                        | WS_EX_TRANSPARENT,
+                    WS_POPUP,
+                    Rect::new(start_x, start_y, gw, gh),
+                );
+                if ghost_hwnd == 0 {
+                    ready_t.store(true, Ordering::Release);
+                    return None;
+                }
+
+                rounded(ghost_hwnd);
+                SetLayeredWindowAttributes(ghost_hwnd, 0, 215, LWA_ALPHA);
+                GHOST.with(|slot| {
+                    *slot.borrow_mut() = Some(GhostState {
+                        hwnd: ghost_hwnd,
+                        bitmap,
+                        grab_x: gx_off,
+                        grab_y: gy_off,
+                        last_x: start_x,
+                        last_y: start_y,
+                    });
                 });
-            });
-            ShowWindow(ghost_hwnd, SW_SHOWNOACTIVATE);
-            repaint(ghost_hwnd);
-            UpdateWindow(ghost_hwnd);
+                ShowWindow(ghost_hwnd, SW_SHOWNOACTIVATE);
+                repaint(ghost_hwnd);
+                UpdateWindow(ghost_hwnd);
+                ready_t.store(true, Ordering::Release);
+
+                let mut msg: Msg = zeroed();
+                while !stop_t.load(Ordering::Acquire) {
+                    while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    update_ghost_pos();
+                    if DwmFlush() < 0 {
+                        thread::sleep(Duration::from_millis(4));
+                    }
+                }
+
+                let final_pos = GHOST.with(|slot| {
+                    slot.borrow_mut().take().map(|state| {
+                        DestroyWindow(state.hwnd);
+                        Point {
+                            x: state.last_x,
+                            y: state.last_y,
+                        }
+                    })
+                });
+                while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                final_pos
+            })
+            .ok();
+
+        if ghost_thread.is_some() {
+            for _ in 0..40 {
+                if ready.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
         }
 
         let mut effect = 0;
@@ -602,15 +667,8 @@ pub fn start(
             &mut effect,
         );
 
-        let release_pos = GHOST.with(|slot| {
-            slot.borrow_mut().take().map(|state| {
-                DestroyWindow(state.hwnd);
-                Point {
-                    x: state.last_x,
-                    y: state.last_y,
-                }
-            })
-        });
+        stop.store(true, Ordering::Release);
+        let release_pos = ghost_thread.and_then(|h| h.join().ok().flatten());
 
         data_release(data);
         source_release(source);

@@ -23,7 +23,6 @@ use std::mem::zeroed;
 use std::path::PathBuf;
 use std::process::Command;
 use std::ptr::null;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -78,7 +77,7 @@ struct App {
     batches: Receiver<Vec<PathBuf>>,
     ocr_tx: Sender<ocr::OcrResult>,
     ocr_results: Receiver<ocr::OcrResult>,
-    bitmap_cache: HashMap<PathBuf, Rc<bitmap::Bitmap>>,
+    bitmap_cache: HashMap<PathBuf, Arc<bitmap::Bitmap>>,
     preload_tx: Sender<(PathBuf, bitmap::Bitmap)>,
     preload_rx: Receiver<(PathBuf, bitmap::Bitmap)>,
 }
@@ -292,7 +291,7 @@ impl App {
             return;
         }
         while let Ok((p, bmp)) = self.preload_rx.try_recv() {
-            self.bitmap_cache.insert(p, Rc::new(bmp));
+            self.bitmap_cache.insert(p, Arc::new(bmp));
         }
         let all_files = self.cards[0].files.clone();
         let area = work_area();
@@ -1035,7 +1034,7 @@ unsafe extern "system" fn window_proc(
                 .flatten();
                 if let Some((clip_hash, clip_path)) = maybe_dup {
                     if let Some(bmp) = bitmap::Bitmap::load(&saved_path) {
-                        let bmp_rc = Rc::new(bmp);
+                        let bmp_rc = Arc::new(bmp);
                         if bmp_rc.content_hash() == clip_hash {
                             with_app(|app| {
                                 app.last_clip_popup = None;
@@ -1061,7 +1060,7 @@ unsafe extern "system" fn window_proc(
             if let Some(first) = latest_batch.first() {
                 let bmp_rc = with_app(|app| app.bitmap_cache.get(first).cloned())
                     .flatten()
-                    .or_else(|| bitmap::Bitmap::load(first).map(Rc::new));
+                    .or_else(|| bitmap::Bitmap::load(first).map(Arc::new));
                 if let Some(bmp) = bmp_rc {
                     clipboard::copy_image(hwnd, first, &bmp);
                     with_app(|app| {
@@ -1079,7 +1078,7 @@ unsafe extern "system" fn window_proc(
         WM_PRELOAD_DONE => {
             with_app(|app| {
                 while let Ok((p, bmp)) = app.preload_rx.try_recv() {
-                    app.bitmap_cache.insert(p, Rc::new(bmp));
+                    app.bitmap_cache.insert(p, Arc::new(bmp));
                 }
             });
             return 0;
